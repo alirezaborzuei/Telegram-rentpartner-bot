@@ -100,7 +100,7 @@ def get_stars_keyboard(bot_username: str = "Rentpartner_bot") -> InlineKeyboardM
             [
                 InlineKeyboardButton(
                     text="💎 ارسال استارز به @pedropedris",
-                    url=f"https://t.me/{bot_username}?start=stars"
+                    url="https://t.me/pedropedris"
                 ),
             ],
             [
