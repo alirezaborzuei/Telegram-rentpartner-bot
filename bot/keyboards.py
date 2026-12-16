@@ -286,6 +286,35 @@ def get_back_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def get_gender_keyboard() -> InlineKeyboardMarkup:
+    """کیبورد انتخاب جنسیت"""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="👦 مرد", callback_data="gender:male"),
+                InlineKeyboardButton(text="👧 زن", callback_data="gender:female"),
+            ],
+            [
+                InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
+            ],
+        ]
+    )
+
+
+def get_phone_skip_keyboard() -> InlineKeyboardMarkup:
+    """کیبورد شماره تماس با دکمه رد کن"""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="⏭ رد کردن", callback_data="phone:skip"),
+            ],
+            [
+                InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
+            ],
+        ]
+    )
+
+
 def get_admin_keyboard() -> InlineKeyboardMarkup:
     """کیبورد ادمین"""
     return InlineKeyboardMarkup(

@@ -415,7 +415,57 @@ async def kb_register(message: Message, state: FSMContext):
         db.close()
 
     await state.set_state(RegistrationState.waiting_gender)
-    await message.answer(get_text("fa", "reg_gender"))
+    await message.answer(get_text("fa", "reg_gender"), reply_markup=get_gender_keyboard())
+
+
+@main_router.callback_query(F.data.startswith("gender:"))
+async def cb_gender(callback: CallbackQuery, state: FSMContext):
+    """انتخاب جنسیت با دکمه"""
+    db = SessionLocal()
+    try:
+        gender = callback.data.split(":")[1]
+        await state.update_data(gender=gender)
+        await state.set_state(RegistrationState.waiting_age)
+
+        await callback.message.edit_text(get_text("fa", "reg_age"))
+        await callback.answer()
+
+    except Exception as e:
+        logger.error(f"Error in cb_gender: {e}")
+        await callback.answer("❌ خطا!", show_alert=True)
+    finally:
+        db.close()
+
+
+@main_router.message(RegistrationState.waiting_gender)
+async def reg_gender_text(message: Message, state: FSMContext):
+    """انتخاب جنسیت - ورودی متن (فولبک)"""
+    db = SessionLocal()
+    try:
+        text = message.text.strip().lower()
+        gender = None
+
+        if text in ["مرد", "male", "boy", "👦"]:
+            gender = "male"
+        elif text in ["زن", "female", "girl", "👧"]:
+            gender = "female"
+        else:
+            await message.answer(get_text("fa", "reg_gender"), reply_markup=get_gender_keyboard())
+            return
+
+        await state.update_data(gender=gender)
+        await state.set_state(RegistrationState.waiting_age)
+
+        await message.answer(get_text("fa", "reg_age"))
+
+    except Exception as e:
+        logger.error(f"Error in reg_gender_text: {e}")
+        await message.answer(get_text("fa", "error"))
+    finally:
+        db.close()
+
+
+@main_router.message(F.text == "📞 تماس")
 async def kb_contact(message: Message):
     """دکمه تماس - راهنمای تماس از طریق آگهی"""
     await message.answer(
@@ -596,11 +646,45 @@ async def reg_bio(message: Message, state: FSMContext):
         await state.update_data(bio=bio)
         await state.set_state(RegistrationState.waiting_phone)
 
-        await message.answer(get_text("fa", "reg_phone"))
+        await message.answer(get_text("fa", "reg_phone"), reply_markup=get_phone_skip_keyboard())
 
     except Exception as e:
         logger.error(f"Error in reg_bio: {e}")
         await message.answer(get_text("fa", "error"))
+
+
+@main_router.callback_query(F.data == "phone:skip")
+async def cb_phone_skip(callback: CallbackQuery, state: FSMContext):
+    """رد کردن شماره تماس - تکمیل ثبت‌نام"""
+    db = SessionLocal()
+    try:
+        data = await state.get_data()
+        update_user_profile(
+            db, callback.from_user.id,
+            gender=data.get("gender"),
+            age=data.get("age"),
+            height=data.get("height"),
+            weight=data.get("weight"),
+            city=data.get("city"),
+            location=data.get("location"),
+            bio=data.get("bio"),
+            phone=None,
+            is_registered=True
+        )
+
+        await state.clear()
+
+        await callback.message.edit_text(
+            get_text("fa", "reg_complete"),
+            reply_markup=get_main_keyboard()
+        )
+        await callback.answer()
+
+    except Exception as e:
+        logger.error(f"Error in cb_phone_skip: {e}")
+        await callback.answer("❌ خطا!", show_alert=True)
+    finally:
+        db.close()
 
 
 @main_router.message(RegistrationState.waiting_phone)
