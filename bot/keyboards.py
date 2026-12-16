@@ -1,55 +1,48 @@
 """
-پلتفرم رایگان اجاره همسفر/همراه
-کیبوردهای اینلاین
+پلتفرم رایگان اجاره همسفر/همراه - کیبوردهای اینلاین
 """
-import re
 from aiogram.types import (
     ReplyKeyboardMarkup, KeyboardButton,
     InlineKeyboardMarkup, InlineKeyboardButton,
-    LabeledPrice
 )
 
 
 IRANIAN_PROVINCES = [
     "تهران", "اصفهان", "فارس", "خوزستان", "آذربایجان شرقی", "آذربایجان غربی",
-    "كرمان", "خراسان رضوی", "گلستان", "اردبیل", "مازندران", " گیلان",
-    "لرستان", "همدان", "يزد", "كرمانشاه", "قم", "قزوین",
-    "سمنان", "زنجان", "کهگیلویه و بویراحمد", "cholinestan",  # placeholder replaced below
-    "خوزستان", "بوشهر", "هرمزگان", "سیستان و بلوچستان",
-    "چهارمحال و بختیاری", "کردستان", "كوه kiluye",  # cleaned below
-]
-# Clean and deduplicate to real 31 provinces
-IRANIAN_PROVINCES = [
-    "تهران", "اصفهان", "فارس", "خوزستان", "آذربایجان شرقی", "آذربایجان غربی",
-    "كرمان", "خراسان رضوی", "گلستان", "اردبیل", "مازندران", " گیلان".strip(),
-    "لرستان", "همدان", "يزد", "كرمانشاه", "قم", "قزوین",
-    "سمنان", "زنجان", "کهگیلویه و بویراحمد", "بوشهر", "هرمزگان",
-    "سیستان و بلوچستان", "چهارمحال و بختیاری", "کردستان", " Gilan".strip(),
-    "ilan".strip(), "مشهد", " شیراز".strip(),
-]
-# Final clean unique list (31 Iranian provinces)
-IRANIAN_PROVINCES = list(dict.fromkeys([
-    "تهران", "اصفهان", "فارس", "خوزستان", "آذربایجان شرقی", "آذربایجان غربی",
     "كرمان", "خراسان رضوی", "گلستان", "اردبیل", "مازندران", "گیلان",
     "لرستان", "همدان", "يزد", "كرمانشاه", "قم", "قزوین",
     "سمنان", "زنجان", "کهگیلویه و بویراحمد", "بوشهر", "هرمزگان",
     "سیستان و بلوچستان", "چهارمحال و بختیاری", "کردستان", "گیلان",
-    "آیل".strip(), "مشهد", " شیراز".strip(),
-]))
+    "آیل", "مشهد", " شیراز",
+]
+# Remove duplicates while preserving order
+_IRANIAN_PROVINCES_CLEAN = []
+for p in IRANIAN_PROVINCES:
+    p = p.strip()
+    if p and p not in _IRANIAN_PROVINCES_CLEAN:
+        _IRANIAN_PROVINCES_CLEAN.append(p)
+IRANIAN_PROVINCES = _IRANIAN_PROVINCES_CLEAN
 
 
 def is_valid_phone(phone: str) -> bool:
     """اعتبارسنجی شماره تماس برای tel: URL"""
     if not phone:
         return False
-    # حذف کاراکترهای غیرعددی به جز + در ابتدا
     cleaned = phone.strip()
     if not cleaned:
         return False
-    # باید شامل عدد باشد
     if not any(c.isdigit() for c in cleaned):
         return False
     return True
+
+
+def format_price(price) -> str:
+    """Format price with thousand separators"""
+    try:
+        price = int(price)
+    except (TypeError, ValueError):
+        return str(price)
+    return f"{price:,}"
 
 
 def get_main_keyboard() -> ReplyKeyboardMarkup:
@@ -82,6 +75,29 @@ def get_support_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(
                     text="💎 ارسال استارز به @pedropedris",
                     url="https://t.me/pedropedris"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🛒 خرید استارز از @starsBoxApp",
+                    url="https://t.me/starsBoxApp"
+                ),
+            ],
+            [
+                InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
+            ],
+        ]
+    )
+
+
+def get_stars_keyboard(bot_username: str = "Rentpartner_bot") -> InlineKeyboardMarkup:
+    """کیبورد حمایت با استارز"""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="💎 ارسال استارز به @pedropedris",
+                    url=f"https://t.me/{bot_username}?start=stars"
                 ),
             ],
             [
@@ -178,6 +194,39 @@ def get_city_keyboard(selected: str = None, page: int = 0) -> InlineKeyboardMark
 
     buttons.append([
         InlineKeyboardButton(text="✅ تایید", callback_data="city_confirm"),
+        InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_city_filter_keyboard(page: int = 0) -> InlineKeyboardMarkup:
+    """کیبورد انتخاب شهر برای فیلتر آگهی‌ها"""
+    per_page = 8
+    total_pages = (len(IRANIAN_PROVINCES) + per_page - 1) // per_page
+    start = page * per_page
+    end = start + per_page
+    cities_page = IRANIAN_PROVINCES[start:end]
+
+    buttons = []
+    for i in range(0, len(cities_page), 2):
+        row = []
+        for city in cities_page[i:i+2]:
+            row.append(InlineKeyboardButton(
+                text=city,
+                callback_data=f"cityfilter:{city}"
+            ))
+        buttons.append(row)
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ قبلی", callback_data=f"cityfilterpage:{page-1}"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="بعدی ➡️", callback_data=f"cityfilterpage:{page+1}"))
+    if nav:
+        buttons.append(nav)
+
+    buttons.append([
+        InlineKeyboardButton(text="❌ حذف فیلتر", callback_data="cityfilter:none"),
         InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -296,7 +345,7 @@ def get_sort_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="💎 گران‌ترین", callback_data="sort:most_expensive"),
-                InlineKeyboardButton(text="📍 شهر", callback_data="sort:city"),
+                InlineKeyboardButton(text="📍 فیلتر شهر", callback_data="filter_city"),
             ],
             [
                 InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
@@ -305,33 +354,21 @@ def get_sort_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def format_price(price) -> str:
-    """Format price with thousand separators"""
-    try:
-        price = int(price)
-    except (TypeError, ValueError):
-        return str(price)
-    return f"{price:,}"
+def get_pagination_keyboard(page: int, total_pages: int, sort_by: str, city_filter: str = None) -> InlineKeyboardMarkup:
+    """کیبورد صفحه‌بندی آگهی‌ها"""
+    buttons = []
 
+    nav = []
+    if page > 0:
+        city_part = f":{city_filter}" if city_filter else ""
+        nav.append(InlineKeyboardButton(text="⬅️ قبلی", callback_data=f"page:{page-1}:{sort_by}{city_part}"))
+    if page < total_pages - 1:
+        city_part = f":{city_filter}" if city_filter else ""
+        nav.append(InlineKeyboardButton(text="بعدی ➡️", callback_data=f"page:{page+1}:{sort_by}{city_part}"))
+    if nav:
+        buttons.append(nav)
 
-def get_stars_keyboard(bot_username: str = "Rentpartner_bot") -> InlineKeyboardMarkup:
-    """کیبورد حمایت با استارز"""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="💎 ارسال استارز به @pedropedris",
-                    url=f"https://t.me/{bot_username}?start=stars"
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    text="🛒 خرید استارز از @starsBoxApp",
-                    url="https://t.me/starsBoxApp"
-                ),
-            ],
-            [
-                InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
-            ],
-        ]
-    )
+    buttons.append([
+        InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)

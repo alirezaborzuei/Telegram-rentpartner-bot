@@ -1,7 +1,6 @@
 """
-پلتفرم رایگان اجاره همسفر/همراه
- هندلرهای اصلی بات - نسخه بازنویسی‌شده و تصحیح‌شده
-"""
+پلتفرم رایگان اجاره همسفر/همراه - نسخه نهایی و کامل
+ """
 import json
 import logging
 import os
@@ -11,14 +10,14 @@ from sqlalchemy import func
 from aiogram import Router, F, Bot
 from aiogram.types import (
     Message, CallbackQuery, LinkPreviewOptions,
-    LabeledPrice
+    LabeledPrice, InlineQueryResultArticle, InputTextMessageContent
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.filters import Command
 from .states import (
     RegistrationState, AdCreationState,
     AdEditState, SearchState, MessagingState,
-    ProfileState,
+    ProfileState, AdminState,
 )
 from .keyboards import (
     get_main_keyboard, get_ad_keyboard,
@@ -27,7 +26,8 @@ from .keyboards import (
     get_settings_keyboard, get_back_keyboard,
     get_admin_keyboard, get_contact_keyboard,
     get_support_keyboard, get_language_keyboard,
-    get_stars_keyboard,
+    get_stars_keyboard, get_sort_keyboard,
+    get_pagination_keyboard,
     IRANIAN_PROVINCES,
     is_valid_phone,
     format_price,
@@ -61,12 +61,15 @@ ADMIN_IDS = [int(x) for x in _RAW_ADMINS.split(",") if x.strip().isdigit()]
 # نام ربات برای لینک اشتراک
 BOT_USERNAME = os.getenv("BOT_USERNAME", "Rentpartner_bot")
 
+# صفحات‌بندی: تعداد آیتم در هر صفحه
+ADS_PER_PAGE = 10
+
 
 # ============ دستورات اصلی ============
 
 @main_router.message(Command("start"))
 async def cmd_start(message: Message, state: FSMContext):
-    """دستور /start"""
+    """دستور /start - ابتدا نمایش آگهی‌ها، بعد ثبت‌نام اگر لازم باشد"""
     db = SessionLocal()
     try:
         user = get_user_by_telegram_id(db, message.from_user.id)
@@ -96,20 +99,26 @@ async def cmd_start(message: Message, state: FSMContext):
         if text.startswith("/start stars"):
             await message.answer(
                 "💎 حمایت از پلتفرم با استارز\n\n"
-                "برای ارسال استارز، روی دکمه زیر کلیک کنید:\n"
-                "https://t.me/pedropedris",
+                "برای ارسال استارز، روی دکمه زیر کلیک کنید:",
                 reply_markup=get_stars_keyboard(BOT_USERNAME)
             )
             return
 
+        # اگر کاربر ثبت‌نام نکرده، erstenا پروفایل نگیریم، فقط آگهی‌ها را نشان می‌دهیم
         if not user.is_registered:
-            await state.set_state(RegistrationState.waiting_gender)
-            lang = user.language or "fa"
-            await message.answer(get_text(lang, "welcome"))
-            await message.answer(get_text(lang, "reg_gender"))
+            await message.answer(
+                "👋 به پلتفرم اجاره همسفر/همراه خوش آمدید!\n\n"
+                "✅ کاملا رایگان\n✅ بدون هیچ درصدی\n✅ ثبت آگهی رایگانه\n\n"
+                "ابتدا می‌توانید آگهی‌های موجود را ببینید. برای ثبت آگهی یا تماس، نیاز به ثبت‌نام دارید.\n\n"
+                "از منوی زیر انتخاب کنید:",
+                reply_markup=get_main_keyboard()
+            )
+            # نمایش 10 آگهی اول
+            await _show_ads_page(message, db, page=0, sort_by="newest", user_id=message.from_user.id)
             return
 
-        # پیام خوشامدگویی
+        # پیام خوشامدگویی برای کاربر ثبت‌نام شده
+        lang = user.language or "fa"
         await message.answer(
             f"👋 سلام {user.first_name or 'کاربر'}!\n\n"
             "به پلتفرم اجاره همسفر/همراه خوش اومدی!\n\n"
@@ -164,6 +173,8 @@ async def cmd_myprofile(message: Message):
 
         lang = user.language or "fa"
         bio = f"{user.bio}\n\n" if user.bio else ""
+        location = f"\n📍 لوکشن: {user.location}" if user.location else ""
+        photo_info = f"\n📸 عکس پروفایل: {'دارد' if user.photo_id else 'ندارد'}"
         text = get_text(lang, "my_profile").format(
             username=user.username or "unknown",
             gender="مرد" if user.gender == "male" else "زن",
@@ -172,7 +183,7 @@ async def cmd_myprofile(message: Message):
             weight=user.weight or "—",
             city=user.city or "—",
             bio=bio
-        )
+        ) + location + photo_info
 
         await message.answer(text, reply_markup=get_back_keyboard())
 
@@ -191,9 +202,22 @@ async def cmd_edit(message: Message):
 
 @main_router.message(Command("newad"))
 async def cmd_newad(message: Message, state: FSMContext):
-    """دستور /newad"""
-    await message.answer(get_text("fa", "new_ad_title"))
-    await state.set_state(AdCreationState.waiting_title)
+    """دستور /newad - ابتدا بررسی ثبت‌نام"""
+    db = SessionLocal()
+    try:
+        user = get_user_by_telegram_id(db, message.from_user.id)
+        if not user or not user.is_registered:
+            await message.answer(
+                "❌ برای ثبت آگهی باید ابتدا ثبت‌نام کنید.\n"
+                "از منوی اصلی گزینه ثبت‌نام را انتخاب کنید.",
+                reply_markup=get_main_keyboard()
+            )
+            return
+
+        await message.answer(get_text("fa", "new_ad_title"))
+        await state.set_state(AdCreationState.waiting_title)
+    finally:
+        db.close()
 
 
 @main_router.message(Command("myads"))
@@ -236,23 +260,114 @@ async def cmd_support(message: Message):
     )
 
 
+@main_router.message(Command("stats"))
+async def cmd_stats(message: Message):
+    """دستور آمار کاربران (فقط ادمین)"""
+    if message.from_user.id not in ADMIN_IDS:
+        return await message.answer(get_text("fa", "unauthorized"))
+
+    db = SessionLocal()
+    try:
+        users_count = db.query(func.count(User.id)).scalar() or 0
+        ads_count = db.query(func.count(Ad.id)).scalar() or 0
+        active_ads = db.query(func.count(Ad.id)).filter(Ad.is_active == True).scalar() or 0
+        registered_users = db.query(func.count(User.id)).filter(User.is_registered == True).scalar() or 0
+        report_stats = get_user_report_stats(db)
+        price_stats = get_price_stats(db)
+
+        text = (
+            f"📊 آمار کاربران و پلتفرم:\n\n"
+            f"👥 کل کاربران: {users_count}\n"
+            f"✅ ثبت‌نام‌شده: {registered_users}\n"
+            f"📋 کل آگهی‌ها: {ads_count}\n"
+            f"✅ آگهی فعال: {active_ads}\n"
+            f"🚩 گزارشات حل نشده: {report_stats['unresolved']}\n"
+            f"💰 میانگین قیمت: {format_price(price_stats['avg'])} تومان/ساعت"
+        )
+
+        await message.answer(text)
+
+    except Exception as e:
+        logger.error(f"Error in stats: {e}")
+        await message.answer(get_text("fa", "error"))
+    finally:
+        db.close()
+
+
 # ============ دکمه‌های کیبورد اصلی ============
 
 @main_router.message(F.text == "📋 آگهی‌ها")
 async def kb_ads(message: Message):
-    """دکمه آگهی‌ها - نمایش آیتم به آیتم با مرتب‌سازی"""
-    await message.answer(
-        "📋 آگهی‌های موجود\n\n"
-        "چگونه می‌خواهید آگهی‌ها مرتب شوند؟",
-        reply_markup=get_sort_keyboard()
-    )
+    """دکمه آگهی‌ها - نمایش 10 تای اول با صفحه‌بندی"""
+    db = SessionLocal()
+    try:
+        await _show_ads_page(message, db, page=0, sort_by="newest", user_id=message.from_user.id)
+    except Exception as e:
+        logger.error(f"Error in ads: {e}")
+        await message.answer(get_text("fa", "error"))
+    finally:
+        db.close()
+
+
+async def _show_ads_page(message: Message, db, page: int = 0, sort_by: str = "newest", user_id: int = None, city_filter: str = None):
+    """نمایش صفحه‌ای از آگهی‌ها (10 تای 10 تای)"""
+    offset = page * ADS_PER_PAGE
+    ads = get_ads(db, city=city_filter, sort_by=sort_by, limit=ADS_PER_PAGE, offset=offset)
+
+    if not ads:
+        if page == 0:
+            await message.answer(get_text("fa", "no_ads_shown"))
+        return
+
+    sort_labels = {
+        "newest": "🆕 جدیدترین",
+        "cheapest": "💰 ارزان‌ترین",
+        "most_expensive": "💎 گران‌ترین",
+        "city": f"📍 {city_filter or 'شهر'}",
+    }
+
+    header = f"📋 آگهی‌ها ({sort_labels.get(sort_by, sort_by)}) - صفحه {page + 1}\n\n"
+    header += "هر آگهی را می‌توانید با دکمه‌های زیر تماس بگیرید یا پیام بفرستید.\n\n"
+
+    # ارسال هدر جداگانه
+    await message.answer(header)
+
+    # هر آگهی به صورت جداگانه
+    for ad in ads:
+        await _send_ad_card(message, ad, db, user_id=user_id)
+
+    # دکمه‌های صفحه‌بندی
+    total_ads = db.query(func.count(Ad.id)).filter(Ad.is_active == True)
+    if city_filter:
+        total_ads = total_ads.filter(Ad.city.ilike(f"%{city_filter}%"))
+    total_count = total_ads.scalar() or 0
+    total_pages = (total_count + ADS_PER_PAGE - 1) // ADS_PER_PAGE
+
+    if total_pages > 1:
+        await message.answer(
+            "صفحه‌بندی:",
+            reply_markup=get_pagination_keyboard(page, total_pages, sort_by, city_filter)
+        )
 
 
 @main_router.message(F.text == "➕ ثبت آگهی")
 async def kb_new_ad(message: Message, state: FSMContext):
-    """دکمه ثبت آگهی"""
-    await message.answer(get_text("fa", "new_ad_title"))
-    await state.set_state(AdCreationState.waiting_title)
+    """دکمه ثبت آگهی - بررسی ثبت‌نام"""
+    db = SessionLocal()
+    try:
+        user = get_user_by_telegram_id(db, message.from_user.id)
+        if not user or not user.is_registered:
+            await message.answer(
+                "❌ برای ثبت آگهی باید ابتدا ثبت‌نام کنید.\n"
+                "از منوی اصلی ثبت‌نام را انجام دهید.",
+                reply_markup=get_main_keyboard()
+            )
+            return
+
+        await message.answer(get_text("fa", "new_ad_title"))
+        await state.set_state(AdCreationState.waiting_title)
+    finally:
+        db.close()
 
 
 @main_router.message(F.text == "👤 پروفایل من")
@@ -266,6 +381,8 @@ async def kb_my_profile(message: Message):
 
         lang = user.language or "fa"
         bio = f"{user.bio}\n\n" if user.bio else ""
+        location = f"\n📍 لوکشن: {user.location}" if user.location else ""
+        photo_info = f"\n📸 عکس پروفایل: {'دارد' if user.photo_id else 'ندارد'}"
         text = get_text(lang, "my_profile").format(
             username=user.username or "unknown",
             gender="مرد" if user.gender == "male" else "زن",
@@ -274,7 +391,7 @@ async def kb_my_profile(message: Message):
             weight=user.weight or "—",
             city=user.city or "—",
             bio=bio
-        )
+        ) + location + photo_info
 
         await message.answer(text, reply_markup=get_back_keyboard())
 
@@ -434,7 +551,7 @@ async def reg_city(message: Message, state: FSMContext):
     await state.update_data(city=city)
     await state.set_state(RegistrationState.waiting_location)
 
-    await message.answer("📍 لوکشن خود را بفرستید (مکانی)**:\n\nمیتونید لوکشن لایو بفرستید یا آدرس بنویسید.")
+    await message.answer("📍 لوکشن خود را بفرستید (مکانی):\n\nمیتونید لوکشن لایو بفرستید یا آدرس بنویسید.")
 
 
 @main_router.message(RegistrationState.waiting_location)
@@ -640,13 +757,35 @@ async def ad_creation_meeting(message: Message, state: FSMContext):
 
 @main_router.message(AdCreationState.waiting_description)
 async def ad_creation_description(message: Message, state: FSMContext):
-    """توضیحات آگهی - تکمیل ثبت آگهی"""
-    db = SessionLocal()
+    """توضیحات آگهی - درخواست عکس آگهی"""
     try:
         description = message.text[:500]
 
-        # دریافت اطلاعات از state
+        await state.update_data(description=description)
+        await state.set_state(AdCreationState.waiting_photo)
+
+        await message.answer(
+            "📸 عکس آگهی را بفرستید (اختیاری):\n\n"
+            "اگر عکس ندارید، «بدون عکس» بنویسید."
+        )
+
+    except Exception as e:
+        logger.error(f"Error in ad_creation_description: {e}")
+        await message.answer(get_text("fa", "error"))
+
+
+@main_router.message(AdCreationState.waiting_photo)
+async def ad_creation_photo(message: Message, state: FSMContext):
+    """عکس آگهی - تکمیل ثبت آگهی"""
+    db = SessionLocal()
+    try:
         data = await state.get_data()
+
+        photo_id = None
+        if message.photo:
+            photo_id = message.photo[-1].file_id
+        elif message.text and message.text.strip().lower() in ["بدون عکس", "ندارد", " skip"]:
+            photo_id = None
 
         # دریافت شهر از پروفایل کاربر
         user = get_user_by_telegram_id(db, message.from_user.id)
@@ -656,11 +795,12 @@ async def ad_creation_description(message: Message, state: FSMContext):
         create_ad(
             db, message.from_user.id,
             title=data.get("title"),
-            description=description,
+            description=data.get("description"),
             price_per_hour=data.get("price"),
             min_hours=data.get("min_hours"),
             meeting_place=data.get("meeting_place"),
             city=city,
+            photo_id=photo_id,
             service_types=json.dumps(data.get("services", []), ensure_ascii=False),
         )
 
@@ -672,7 +812,7 @@ async def ad_creation_description(message: Message, state: FSMContext):
         )
 
     except Exception as e:
-        logger.error(f"Error in ad_creation_description: {e}")
+        logger.error(f"Error in ad_creation_photo: {e}")
         await message.answer(get_text("fa", "error"))
     finally:
         db.close()
@@ -739,41 +879,6 @@ async def cb_city_confirm(callback: CallbackQuery, state: FSMContext):
         await state.clear()
 
     await callback.answer("✅ تایید شد!")
-
-
-@main_router.callback_query(F.data.startswith("sort:"))
-async def cb_sort_ads(callback: CallbackQuery):
-    """مرتب‌سازی و نمایش آگهی‌ها"""
-    sort_by = callback.data.split(":")[1]
-    db = SessionLocal()
-    try:
-        ads = get_ads(db, sort_by=sort_by, limit=10)
-        if not ads:
-            await callback.answer(get_text("fa", "no_ads_shown"), show_alert=True)
-            return
-
-        sort_labels = {
-            "newest": "🆕 جدیدترین",
-            "cheapest": "💰 ارزان‌ترین",
-            "most_expensive": "💎 گران‌ترین",
-            "city": "📍 بر اساس شهر",
-        }
-
-        await callback.message.edit_text(
-            f"📋 آگهی‌ها ({sort_labels.get(sort_by, sort_by)}):\n\n"
-            "هر آگهی را می‌توانید با دکمه‌های زیر تماس بگیرید یا پیام بفرستید."
-        )
-
-        for ad in ads:
-            await _send_ad_card(callback.message, ad, db, user_id=callback.from_user.id)
-
-        await callback.answer()
-
-    except Exception as e:
-        logger.error(f"Error in sort_ads: {e}")
-        await callback.answer("❌ خطا!", show_alert=True)
-    finally:
-        db.close()
 
 
 @main_router.callback_query(F.data == "settings_city")
@@ -909,7 +1014,8 @@ async def cb_edit_ad(callback: CallbackQuery):
             "2️⃣ توضیحات\n"
             "3️⃣ قیمت\n"
             "4️⃣ حداقل ساعت\n"
-            "5️⃣ محل قرار"
+            "5️⃣ محل قرار\n"
+            "6️⃣ عکس آگهی"
         )
 
         await callback.message.edit_text(edit_menu, reply_markup=get_back_keyboard())
@@ -945,10 +1051,20 @@ async def cb_deactivate_ad(callback: CallbackQuery):
 
 @main_router.callback_query(F.data.startswith("delete_ad:"))
 async def cb_delete_ad(callback: CallbackQuery):
-    """حذف آگهی"""
+    """حذف آگهی - فقط مالک می‌تواند پاک کند"""
     db = SessionLocal()
     try:
         ad_id = int(callback.data.split(":")[1])
+        ad = get_ad_by_id(db, ad_id)
+
+        if not ad:
+            await callback.answer("❌ آگهی پیدا نشد!", show_alert=True)
+            return
+
+        if ad.owner_id != callback.from_user.id and callback.from_user.id not in ADMIN_IDS:
+            await callback.answer("❌ دسترسی نداری!", show_alert=True)
+            return
+
         deleted = delete_ad(db, ad_id, callback.from_user.id)
 
         if deleted:
@@ -990,11 +1106,75 @@ async def cb_view_my_ad(callback: CallbackQuery):
         db.close()
 
 
+# ===== صفحه‌بندی آگهی‌ها =====
+@main_router.callback_query(F.data.startswith("page:"))
+async def cb_page(callback: CallbackQuery):
+    """تغییر صفحه نمایش آگهی‌ها"""
+    parts = callback.data.split(":")
+    page = int(parts[1])
+    sort_by = parts[2] if len(parts) > 2 else "newest"
+    city_filter = parts[3] if len(parts) > 3 else None
+
+    db = SessionLocal()
+    try:
+        await _show_ads_page(callback.message, db, page=page, sort_by=sort_by, user_id=callback.from_user.id, city_filter=city_filter)
+        await callback.answer()
+    except Exception as e:
+        logger.error(f"Error in page: {e}")
+        await callback.answer("❌ خطا!", show_alert=True)
+    finally:
+        db.close()
+
+
+@main_router.callback_query(F.data.startswith("sort:"))
+async def cb_sort_ads(callback: CallbackQuery):
+    """مرتب‌سازی و نمایش آگهی‌ها"""
+    sort_by = callback.data.split(":")[1]
+    db = SessionLocal()
+    try:
+        await _show_ads_page(callback.message, db, page=0, sort_by=sort_by, user_id=callback.from_user.id)
+        await callback.answer()
+    except Exception as e:
+        logger.error(f"Error in sort_ads: {e}")
+        await callback.answer("❌ خطا!", show_alert=True)
+    finally:
+        db.close()
+
+
+# ===== فیلتر شهر =====
+@main_router.callback_query(F.data == "filter_city")
+async def cb_filter_city(callback: CallbackQuery, state: FSMContext):
+    """فیلتر آگهی بر اساس شهر"""
+    await state.set_state(SearchState.waiting_city)
+    await callback.message.edit_text(
+        "📍 شهر/استان برای فیلتر کردن را انتخاب کنید:",
+        reply_markup=get_city_keyboard()
+    )
+    await callback.answer()
+
+
+@main_router.callback_query(F.data.startswith("cityfilter:"))
+async def cb_city_filter_selected(callback: CallbackQuery, state: FSMContext):
+    """انتخاب شهر برای فیلتر"""
+    city = callback.data.split(":", 1)[1]
+    await state.update_data(filter_city=city)
+
+    db = SessionLocal()
+    try:
+        await _show_ads_page(callback.message, db, page=0, sort_by="newest", user_id=callback.from_user.id, city_filter=city)
+        await callback.answer(f"فیلتر شد: {city}")
+    except Exception as e:
+        logger.error(f"Error in city filter: {e}")
+        await callback.answer("❌ خطا!", show_alert=True)
+    finally:
+        db.close()
+
+
 # ===== ادمین =====
 
 @main_router.callback_query(F.data == "admin_users")
 async def cb_admin_users(callback: CallbackQuery):
-    """ادمین - لیست کاربران"""
+    """ادمین - لیست کاربران با امکان حذف پروفایل کلاه‌بردار"""
     if callback.from_user.id not in ADMIN_IDS:
         return await callback.answer(get_text("fa", "unauthorized"), show_alert=True)
 
@@ -1004,7 +1184,8 @@ async def cb_admin_users(callback: CallbackQuery):
         text = "👥 کاربران ثبت‌نام کرده:\n\n"
 
         for user in users:
-            text += f"#{user.telegram_id} {user.first_name or ''} {user.last_name or ''}\n"
+            banned = "🚫" if user.is_banned else "✅"
+            text += f"{banned} #{user.telegram_id} {user.first_name or ''} {user.last_name or ''}\n"
             text += f"   📍 {user.city or '—'} | 📸 {user.photo_id or '—'}\n\n"
 
         await callback.message.edit_text(text, parse_mode=None)
@@ -1046,7 +1227,7 @@ async def cb_admin_ads(callback: CallbackQuery):
 
 @main_router.callback_query(F.data == "admin_reports")
 async def cb_admin_reports(callback: CallbackQuery):
-    """ادمین - لیست گزارشات"""
+    """ادمین - لیست گزارشات با امکان بررسی و حذف"""
     if callback.from_user.id not in ADMIN_IDS:
         return await callback.answer(get_text("fa", "unauthorized"), show_alert=True)
 
@@ -1264,6 +1445,17 @@ async def _send_ad_card(message: Message, ad, db, show_options: bool = False, us
         f"{ad.description or ''}"
     )
 
+    if ad.photo_id:
+        try:
+            await message.answer_photo(
+                photo=ad.photo_id,
+                caption=card,
+                reply_markup=get_ad_keyboard(ad.id, BOT_USERNAME) if not (show_options and viewer_id and ad.owner_id == viewer_id) else get_ad_view_keyboard(ad.id, BOT_USERNAME)
+            )
+            return
+        except Exception as e:
+            logger.error(f"Error sending photo: {e}")
+
     if show_options and viewer_id and ad.owner_id == viewer_id:
         await message.answer(card, reply_markup=get_ad_view_keyboard(ad.id, BOT_USERNAME))
     else:
@@ -1286,40 +1478,6 @@ async def cmd_admin(message: Message):
         return await message.answer(get_text("fa", "unauthorized"))
 
     await message.answer(get_text("fa", "admin_welcome"), reply_markup=get_admin_keyboard())
-
-
-@main_router.message(Command("stats"))
-async def cmd_stats(message: Message):
-    """دستور آمار کاربران (فقط ادمین)"""
-    if message.from_user.id not in ADMIN_IDS:
-        return await message.answer(get_text("fa", "unauthorized"))
-
-    db = SessionLocal()
-    try:
-        users_count = db.query(func.count(User.id)).scalar() or 0
-        ads_count = db.query(func.count(Ad.id)).scalar() or 0
-        active_ads = db.query(func.count(Ad.id)).filter(Ad.is_active == True).scalar() or 0
-        registered_users = db.query(func.count(User.id)).filter(User.is_registered == True).scalar() or 0
-        report_stats = get_user_report_stats(db)
-        price_stats = get_price_stats(db)
-
-        text = (
-            f"📊 آمار کاربران و پلتفرم:\n\n"
-            f"👥 کل کاربران: {users_count}\n"
-            f"✅ ثبت‌نام‌شده: {registered_users}\n"
-            f"📋 کل آگهی‌ها: {ads_count}\n"
-            f"✅ آگهی فعال: {active_ads}\n"
-            f"🚩 گزارشات حل نشده: {report_stats['unresolved']}\n"
-            f"💰 میانگین قیمت: {format_price(price_stats['avg'])} تومان/ساعت"
-        )
-
-        await message.answer(text)
-
-    except Exception as e:
-        logger.error(f"Error in stats: {e}")
-        await message.answer(get_text("fa", "error"))
-    finally:
-        db.close()
 
 
 @main_router.message(Command("broadcast"))

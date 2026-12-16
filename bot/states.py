@@ -25,6 +25,7 @@ class AdCreationState(StatesGroup):
     waiting_min_hours = State()
     waiting_meeting_place = State()
     waiting_description = State()
+    waiting_photo = State()
 
 
 class AdEditState(StatesGroup):
