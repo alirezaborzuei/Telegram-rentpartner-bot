@@ -286,6 +286,25 @@ def get_language_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def get_sort_keyboard() -> InlineKeyboardMarkup:
+    """کیبورد مرتب‌سازی آگهی‌ها"""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🆕 جدیدترین", callback_data="sort:newest"),
+                InlineKeyboardButton(text="💰 ارزان‌ترین", callback_data="sort:cheapest"),
+            ],
+            [
+                InlineKeyboardButton(text="💎 گران‌ترین", callback_data="sort:most_expensive"),
+                InlineKeyboardButton(text="📍 شهر", callback_data="sort:city"),
+            ],
+            [
+                InlineKeyboardButton(text="↩️ بازگشت", callback_data="back"),
+            ],
+        ]
+    )
+
+
 def format_price(price) -> str:
     """Format price with thousand separators"""
     try:

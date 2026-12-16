@@ -142,6 +142,7 @@ async def cmd_help(message: Message):
         "/rules - قوانین\n"
         "/support - حمایت از پلتفرم\n"
         "/admin - دستورات ادمین (فقط ادمین‌ها)\n"
+        "/stats - آمار پلتفرم (فقط ادمین)\n"
     )
     await message.answer(help_text, reply_markup=get_main_keyboard())
 
@@ -239,23 +240,12 @@ async def cmd_support(message: Message):
 
 @main_router.message(F.text == "📋 آگهی‌ها")
 async def kb_ads(message: Message):
-    """دکمه آگهی‌ها - نمایش آیتم به آیتم"""
-    db = SessionLocal()
-    try:
-        ads = get_recent_ads(db, limit=10)
-        if not ads:
-            await message.answer(get_text("fa", "no_ads_shown"))
-            return
-
-        # هر آگهی به صورت جداگانه می‌فرسته
-        for ad in ads:
-            await _send_ad_card(message, ad, db, user_id=message.from_user.id)
-
-    except Exception as e:
-        logger.error(f"Error in ads: {e}")
-        await message.answer(get_text("fa", "error"))
-    finally:
-        db.close()
+    """دکمه آگهی‌ها - نمایش آیتم به آیتم با مرتب‌سازی"""
+    await message.answer(
+        "📋 آگهی‌های موجود\n\n"
+        "چگونه می‌خواهید آگهی‌ها مرتب شوند؟",
+        reply_markup=get_sort_keyboard()
+    )
 
 
 @main_router.message(F.text == "➕ ثبت آگهی")
@@ -442,9 +432,29 @@ async def reg_city(message: Message, state: FSMContext):
     """دریافت شهر - انتخاب از استان‌های ایران"""
     city = message.text[:200]
     await state.update_data(city=city)
-    await state.set_state(RegistrationState.waiting_bio)
+    await state.set_state(RegistrationState.waiting_location)
 
-    await message.answer(get_text("fa", "reg_bio"))
+    await message.answer("📍 لوکشن خود را بفرستید (مکانی)**:\n\nمیتونید لوکشن لایو بفرستید یا آدرس بنویسید.")
+
+
+@main_router.message(RegistrationState.waiting_location)
+async def reg_location(message: Message, state: FSMContext):
+    """دریافت لوکشن کاربر"""
+    try:
+        location = None
+        if message.location:
+            location = f"{message.location.latitude},{message.location.longitude}"
+        elif message.text:
+            location = message.text[:300]
+
+        await state.update_data(location=location)
+        await state.set_state(RegistrationState.waiting_bio)
+
+        await message.answer(get_text("fa", "reg_bio"))
+
+    except Exception as e:
+        logger.error(f"Error in reg_location: {e}")
+        await message.answer(get_text("fa", "error"))
 
 
 @main_router.message(RegistrationState.waiting_bio)
@@ -479,6 +489,7 @@ async def reg_phone(message: Message, state: FSMContext):
             height=data.get("height"),
             weight=data.get("weight"),
             city=data.get("city"),
+            location=data.get("location"),
             bio=data.get("bio"),
             phone=phone,
             is_registered=True
@@ -716,8 +727,8 @@ async def cb_city_confirm(callback: CallbackQuery, state: FSMContext):
 
     if current_state == RegistrationState.waiting_city:
         await state.update_data(city=selected_city)
-        await state.set_state(RegistrationState.waiting_bio)
-        await callback.message.edit_text(get_text("fa", "reg_bio"))
+        await state.set_state(RegistrationState.waiting_location)
+        await callback.message.edit_text("📍 لوکشن خود را بفرستید (مکانی):\n\nمیتونید لوکشن لایو بفرستید یا آدرس بنویسید.")
     elif current_state == ProfileState.waiting_city:
         db = SessionLocal()
         try:
@@ -728,6 +739,41 @@ async def cb_city_confirm(callback: CallbackQuery, state: FSMContext):
         await state.clear()
 
     await callback.answer("✅ تایید شد!")
+
+
+@main_router.callback_query(F.data.startswith("sort:"))
+async def cb_sort_ads(callback: CallbackQuery):
+    """مرتب‌سازی و نمایش آگهی‌ها"""
+    sort_by = callback.data.split(":")[1]
+    db = SessionLocal()
+    try:
+        ads = get_ads(db, sort_by=sort_by, limit=10)
+        if not ads:
+            await callback.answer(get_text("fa", "no_ads_shown"), show_alert=True)
+            return
+
+        sort_labels = {
+            "newest": "🆕 جدیدترین",
+            "cheapest": "💰 ارزان‌ترین",
+            "most_expensive": "💎 گران‌ترین",
+            "city": "📍 بر اساس شهر",
+        }
+
+        await callback.message.edit_text(
+            f"📋 آگهی‌ها ({sort_labels.get(sort_by, sort_by)}):\n\n"
+            "هر آگهی را می‌توانید با دکمه‌های زیر تماس بگیرید یا پیام بفرستید."
+        )
+
+        for ad in ads:
+            await _send_ad_card(callback.message, ad, db, user_id=callback.from_user.id)
+
+        await callback.answer()
+
+    except Exception as e:
+        logger.error(f"Error in sort_ads: {e}")
+        await callback.answer("❌ خطا!", show_alert=True)
+    finally:
+        db.close()
 
 
 @main_router.callback_query(F.data == "settings_city")
@@ -1240,6 +1286,40 @@ async def cmd_admin(message: Message):
         return await message.answer(get_text("fa", "unauthorized"))
 
     await message.answer(get_text("fa", "admin_welcome"), reply_markup=get_admin_keyboard())
+
+
+@main_router.message(Command("stats"))
+async def cmd_stats(message: Message):
+    """دستور آمار کاربران (فقط ادمین)"""
+    if message.from_user.id not in ADMIN_IDS:
+        return await message.answer(get_text("fa", "unauthorized"))
+
+    db = SessionLocal()
+    try:
+        users_count = db.query(func.count(User.id)).scalar() or 0
+        ads_count = db.query(func.count(Ad.id)).scalar() or 0
+        active_ads = db.query(func.count(Ad.id)).filter(Ad.is_active == True).scalar() or 0
+        registered_users = db.query(func.count(User.id)).filter(User.is_registered == True).scalar() or 0
+        report_stats = get_user_report_stats(db)
+        price_stats = get_price_stats(db)
+
+        text = (
+            f"📊 آمار کاربران و پلتفرم:\n\n"
+            f"👥 کل کاربران: {users_count}\n"
+            f"✅ ثبت‌نام‌شده: {registered_users}\n"
+            f"📋 کل آگهی‌ها: {ads_count}\n"
+            f"✅ آگهی فعال: {active_ads}\n"
+            f"🚩 گزارشات حل نشده: {report_stats['unresolved']}\n"
+            f"💰 میانگین قیمت: {format_price(price_stats['avg'])} تومان/ساعت"
+        )
+
+        await message.answer(text)
+
+    except Exception as e:
+        logger.error(f"Error in stats: {e}")
+        await message.answer(get_text("fa", "error"))
+    finally:
+        db.close()
 
 
 @main_router.message(Command("broadcast"))

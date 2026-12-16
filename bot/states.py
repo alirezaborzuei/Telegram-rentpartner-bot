@@ -12,6 +12,7 @@ class RegistrationState(StatesGroup):
     waiting_height = State()
     waiting_weight = State()
     waiting_city = State()
+    waiting_location = State()
     waiting_bio = State()
     waiting_phone = State()
 
