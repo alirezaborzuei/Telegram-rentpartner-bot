@@ -465,6 +465,30 @@ async def reg_gender_text(message: Message, state: FSMContext):
         db.close()
 
 
+@main_router.message(F.text == "📄 آگهی‌های من")
+async def kb_my_ads_btn(message: Message):
+    """دکمه آگهی‌های من"""
+    db = SessionLocal()
+    try:
+        ads = get_my_ads(db, message.from_user.id)
+        if not ads:
+            await message.answer(get_text("fa", "no_ads"))
+            return
+
+        text = get_text("fa", "my_ads")
+        for ad in ads:
+            status = "✅ فعال" if ad.is_active else "❌ غیرفعال"
+            text += f"#{ad.id} - {status}: {ad.title or 'بدون عنوان'}\n"
+
+        await message.answer(text, reply_markup=get_my_ads_keyboard(ads))
+
+    except Exception as e:
+        logger.error(f"Error in myads button: {e}")
+        await message.answer(get_text("fa", "error"))
+    finally:
+        db.close()
+
+
 @main_router.message(F.text == "📞 تماس")
 async def kb_contact(message: Message):
     """دکمه تماس - راهنمای تماس از طریق آگهی"""

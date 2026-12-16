@@ -55,13 +55,14 @@ def get_main_keyboard() -> ReplyKeyboardMarkup:
             ],
             [
                 KeyboardButton(text="📝 ثبت‌نام"),
+                KeyboardButton(text="📄 آگهی‌های من"),
+            ],
+            [
                 KeyboardButton(text="👤 پروفایل من"),
-            ],
-            [
                 KeyboardButton(text="⚙️ تنظیمات"),
-                KeyboardButton(text="📖 قوانین"),
             ],
             [
+                KeyboardButton(text="📖 قوانین"),
                 KeyboardButton(text="💎 حمایت از پلتفرم"),
             ],
         ],
