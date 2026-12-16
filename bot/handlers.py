@@ -402,7 +402,20 @@ async def kb_my_profile(message: Message):
         db.close()
 
 
-@main_router.message(F.text == "📞 تماس")
+@main_router.message(F.text == "📝 ثبت‌نام")
+async def kb_register(message: Message, state: FSMContext):
+    """دکمه ثبت‌نام"""
+    db = SessionLocal()
+    try:
+        user = get_user_by_telegram_id(db, message.from_user.id)
+        if user and user.is_registered:
+            await message.answer("✅ شما قبلاً ثبت‌نام کرده‌اید.", reply_markup=get_main_keyboard())
+            return
+    finally:
+        db.close()
+
+    await state.set_state(RegistrationState.waiting_gender)
+    await message.answer(get_text("fa", "reg_gender"))
 async def kb_contact(message: Message):
     """دکمه تماس - راهنمای تماس از طریق آگهی"""
     await message.answer(
