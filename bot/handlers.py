@@ -17,7 +17,7 @@ from aiogram.filters import Command
 from .states import (
     RegistrationState, AdCreationState,
     AdEditState, SearchState, MessagingState,
-    ProfileState, AdminState,
+    ProfileState,
 )
 from .keyboards import (
     get_main_keyboard, get_ad_keyboard,
